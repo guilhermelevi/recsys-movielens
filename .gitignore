@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.db
+.pytest_cache/
+.coverage
+htmlcov/
+# MovieLens: a licença não permite redistribuir; é baixado na primeira execução
+data/*.csv
+.ruff_cache/
