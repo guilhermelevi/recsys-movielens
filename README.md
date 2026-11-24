@@ -1,4 +1,5 @@
 # 🎬 Recomendador de Filmes: FastAPI + Docker
+[![CI](https://github.com/guilhermelevi/recsys-movielens/actions/workflows/ci.yml/badge.svg)](https://github.com/guilhermelevi/recsys-movielens/actions/workflows/ci.yml)
 
 Sistema de recomendação **híbrido** (colaborativo + conteúdo + popularidade)
 sobre o MovieLens, servido por uma API FastAPI com Postgres, containerizado
