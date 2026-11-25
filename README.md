@@ -189,6 +189,7 @@ Variáveis de ambiente (todas opcionais):
 | `N_FACTORS` | `50` | Fatores latentes da SVD |
 | `SHRINKAGE` | `5` | Nº de notas em que o colaborativo chega a 50% do peso |
 | `CONTENT_SHARE` | `0.2` | Fatia do conteúdo no peso que sobra do colaborativo |
+| `SVD_CENTER` | `false` | Centraliza as notas pela média de cada usuário na SVD (nota abaixo da média puxa contra) |
 
 ## Dados e créditos
 

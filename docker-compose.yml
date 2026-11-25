@@ -23,6 +23,7 @@ services:
       N_FACTORS: "50"
       SHRINKAGE: "5"
       CONTENT_SHARE: "0.2"
+      SVD_CENTER: "false"
     ports:
       - "8000:8000"
     depends_on:
