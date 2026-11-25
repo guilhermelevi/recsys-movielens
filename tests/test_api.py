@@ -160,3 +160,26 @@ def test_item_inexistente(client):
 
 def test_criar_item_sem_genero_retorna_422(client):
     assert client.post("/items", json={"title": "X", "genres": []}).status_code == 422
+
+
+def test_api_com_svd_centralizado(tmp_path, data_dir):
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import create_app
+
+    settings = Settings(
+        database_url=f"sqlite:///{tmp_path / 'center.db'}",
+        data_dir=data_dir,
+        n_factors=4,
+        shrinkage=5,
+        svd_center=True,
+    )
+    app = create_app(settings)
+    with TestClient(app) as client:
+        assert app.state.service.model.cf.center
+        uid = client.post(
+            "/users", json={"ratings": [{"item_id": 7, "rating": 1}, {"item_id": 8, "rating": 1}]}
+        ).json()["id"]
+        body = client.get(f"/users/{uid}/recommendations", params={"k": 1, "strategy": "collaborative"}).json()
+        assert body["items"][0]["item_id"] in SCIFI
