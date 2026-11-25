@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..deps import get_db, get_service, require_item
+from ..deps import canonical_genres, get_db, get_service, require_item
 from ..models import Item, Rating
 from ..schemas import ItemCreate, ItemOut, ItemPage
 from ..service import RecommenderService
@@ -42,9 +42,12 @@ def create_item(
 ) -> ItemOut:
     """Cadastra um filme novo. Ele entra no recomendador na hora pelo componente
     de conteúdo (gêneros e tags); o colaborativo passa a considerá-lo após
-    receber avaliações e o modelo ser retreinado (`POST /admin/retrain`)."""
+    receber avaliações e o modelo ser retreinado (`POST /admin/retrain`).
+    Os gêneros precisam existir em `GET /genres` (maiúsculas e minúsculas são
+    normalizadas); um gênero desconhecido retorna 422."""
+    genres = canonical_genres(payload.genres, service)
     tags = " ".join(t.strip().lower() for t in payload.tags if t.strip())
-    item = Item(title=payload.title.strip(), genres="|".join(g.strip() for g in payload.genres), tags=tags)
+    item = Item(title=payload.title.strip(), genres="|".join(genres), tags=tags)
     db.add(item)
     db.commit()
     db.refresh(item)

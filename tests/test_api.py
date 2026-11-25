@@ -160,3 +160,21 @@ def test_item_inexistente(client):
 
 def test_criar_item_sem_genero_retorna_422(client):
     assert client.post("/items", json={"title": "X", "genres": []}).status_code == 422
+
+
+def test_criar_item_com_genero_desconhecido_retorna_422_com_generos_validos(client):
+    resp = client.post("/items", json={"title": "Duna (2021)", "genres": ["Sci-Fi", "scifi"]})
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert "scifi" in detail
+    assert all(g in detail for g in ["Action", "Drama", "Horror", "Romance", "Sci-Fi"])
+    # nada foi gravado e nenhum gênero novo apareceu
+    assert client.get("/items", params={"search": "Duna"}).json()["total"] == 0
+    assert client.get("/genres").json() == ["Action", "Drama", "Horror", "Romance", "Sci-Fi"]
+
+
+def test_criar_item_normaliza_maiusculas_e_minusculas_dos_generos(client):
+    resp = client.post("/items", json={"title": "Duna (2021)", "genres": [" sci-fi ", "ACTION", "Sci-Fi"]})
+    assert resp.status_code == 201
+    assert resp.json()["genres"] == ["Action", "Sci-Fi"]  # grafia oficial, sem repetição
+    assert client.get("/genres").json() == ["Action", "Drama", "Horror", "Romance", "Sci-Fi"]
