@@ -24,6 +24,23 @@ def get_user(user_id: int, db: Session = Depends(get_db)) -> User:
     return user
 
 
+def canonical_genres(genres: list[str], service: RecommenderService) -> list[str]:
+    """Valida gêneros contra os conhecidos pelo modelo e devolve a grafia oficial.
+
+    Usado no cadastro de usuário e de item, para que "sci-fi" vire "Sci-Fi" e
+    um gênero inexistente (ex.: "scifi") seja recusado em vez de criar um novo.
+    """
+    valid = service.known_genres()
+    known = {g.lower(): g for g in valid}
+    unknown = [g for g in genres if g.strip().lower() not in known]
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Gêneros desconhecidos: {unknown}. Gêneros válidos: {valid}. Consulte GET /genres.",
+        )
+    return sorted({known[g.strip().lower()] for g in genres})
+
+
 def require_item(db: Session, item_id: int) -> Item:
     item = db.get(Item, item_id)
     if item is None:
