@@ -151,3 +151,43 @@ def test_item_novo_entra_pelo_conteudo(model):
     rated = {i: 5.0 for i in SCIFI}
     result = model.recommend(rated, k=3, strategy="content")
     assert 500 in [r.item_id for r in result.items]
+
+
+# ---------------------------------------------------------- itens similares
+def test_similares_de_scifi_sao_scifi_em_todas_as_estrategias(model):
+    for strategy in ("hybrid", "collaborative", "content"):
+        result = model.similar_items(SCIFI[0], k=5, strategy=strategy)
+        ids = [r.item_id for r in result.items]
+        assert result.strategy_used == strategy
+        assert SCIFI[0] not in ids  # o próprio filme não aparece
+        assert set(ids) == set(SCIFI[1:]), strategy
+
+
+def test_similares_motivo_conforme_componente_dominante(model):
+    content = model.similar_items(SCIFI[0], k=1, strategy="content").items[0]
+    assert content.reason == "Gêneros em comum: Sci-Fi, Action."
+    collab = model.similar_items(SCIFI[0], k=1, strategy="collaborative").items[0]
+    assert collab.reason == f"Quem viu '{model.items[SCIFI[0]]['title']}' também viu este."
+
+
+def test_similares_peso_colaborativo_cresce_com_avaliacoes_do_filme(model):
+    n = model.popularity.stats[SCIFI[0]][1]
+    _, weights = model.similar_weights(SCIFI[0], "hybrid")
+    assert weights["collaborative"] == round(n / (n + model.shrinkage), 4)
+    assert weights["collaborative"] + weights["content"] == pytest.approx(1.0)
+
+
+def test_similares_filme_sem_avaliacoes_cai_para_conteudo(model):
+    result = model.similar_items(HORROR[0], k=5, strategy="collaborative")
+    assert result.strategy_used == "content"
+    assert result.items == []  # nenhum outro filme de terror na base
+
+
+def test_similares_item_novo_e_estrategia_invalida(model):
+    model.add_item(501, "Space Saga II (2026)", ["Sci-Fi"], None)
+    result = model.similar_items(501, k=3, strategy="hybrid")
+    assert result.strategy_used == "content"
+    assert all(r.item_id in SCIFI for r in result.items) and result.items
+    assert model.similar_items(9999).items == []
+    with pytest.raises(ValueError):
+        model.similar_items(SCIFI[0], strategy="popular")
