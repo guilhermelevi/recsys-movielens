@@ -65,3 +65,6 @@ class RecommenderService:
         user_ratings = {item_id: rating for item_id, rating in rows}
         favorite = [g.genre for g in user.favorite_genres]
         return self.model.recommend(user_ratings, k=k, strategy=strategy, favorite_genres=favorite)
+
+    def similar(self, item_id: int, k: int, strategy: str) -> RecommendationResult:
+        return self.model.similar_items(item_id, k=k, strategy=strategy)

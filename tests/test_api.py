@@ -178,3 +178,22 @@ def test_criar_item_normaliza_maiusculas_e_minusculas_dos_generos(client):
     assert resp.status_code == 201
     assert resp.json()["genres"] == ["Action", "Sci-Fi"]  # grafia oficial, sem repetição
     assert client.get("/genres").json() == ["Action", "Drama", "Horror", "Romance", "Sci-Fi"]
+
+
+def test_filmes_similares(client):
+    resp = client.get(f"/items/{SCIFI[0]}/similar", params={"k": 3})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["item_id"] == SCIFI[0] and body["strategy_used"] == "hybrid"
+    assert len(body["items"]) == 3
+    assert all(i["item_id"] in SCIFI[1:] and i["reason"] for i in body["items"])
+
+    content = client.get(f"/items/{ROMANCE[0]}/similar", params={"strategy": "content", "k": 1}).json()
+    assert content["items"][0]["reason"] == "Gêneros em comum: Romance, Drama."
+
+
+def test_filmes_similares_erros(client):
+    assert client.get("/items/12345/similar").status_code == 404
+    assert client.get(f"/items/{SCIFI[0]}/similar", params={"strategy": "popular"}).status_code == 422
+    assert client.get(f"/items/{SCIFI[0]}/similar", params={"k": 0}).status_code == 422
+    assert "/items/{item_id}/similar" in client.get("/openapi.json").json()["paths"]
