@@ -33,3 +33,45 @@ jobs:
 
       - name: Run tests with coverage
         run: pytest -q --cov=app
+
+  docker-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run test suite in Docker
+        run: docker compose --profile test run --rm tests
+
+      - name: Clean up containers
+        if: always()
+        run: docker compose --profile test down -v
+
+  docker-health:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start API and DB
+        run: docker compose up -d --build
+
+      - name: Wait for GET /health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              echo ""
+              echo "API saudável!"
+              exit 0
+            fi
+            echo "Aguardando API... ($i/30)"
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Clean up containers
+        if: always()
+        run: docker compose down -v
