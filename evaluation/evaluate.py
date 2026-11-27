@@ -5,17 +5,21 @@ Protocolo
 1. Para cada usuário, 20% das avaliações vão para TESTE (sorteio com semente
    fixa). O restante é TREINO.
 2. Do treino, mais 20% por usuário vão para VALIDAÇÃO. Os hiperparâmetros
-   (nº de fatores da SVD, shrinkage e fatia do conteúdo) são escolhidos
+   (nº de fatores da SVD, shrinkage, fatia do conteúdo e centralização das
+   notas na SVD) são escolhidos
    olhando só a validação, para não "vazar" o teste para a escolha do modelo.
    O critério é a média do NDCG@10 em dois cenários: "completo" (o usuário
    com todo o histórico de treino) e "cold start" (o usuário com só 3
    avaliações), porque a API precisa servir bem os dois casos.
 3. Com os hiperparâmetros escolhidos, o modelo é retreinado no treino completo
-   e medido no teste.
+   e medido no teste. Para documentar a decisão sobre a centralização, a melhor
+   configuração de cada valor de ``svd_center`` também é medida no teste.
 
 Um item do conjunto avaliado é relevante se o usuário deu nota >= 4.
 Métricas em top-10: Precision@K, Recall@K, NDCG@K, além de cobertura do
-catálogo (fração de filmes distintos que aparecem em alguma recomendação).
+catálogo (fração de filmes distintos que aparecem em alguma recomendação) e
+"recomendações ruins" (fração do top-10 que o usuário avaliou com nota <= 2
+no teste, ou seja, filmes que ele viu e não gostou).
 
 Uso:  python -m evaluation.evaluate [--quick]
 """
@@ -38,6 +42,7 @@ from app.recommender.data import load_movielens
 ROOT = Path(__file__).resolve().parents[1]
 K = 10
 RELEVANT_THRESHOLD = 4.0
+DISLIKED_THRESHOLD = 2.0
 SEED = 42
 
 
@@ -58,9 +63,10 @@ def cold_profiles(train: pd.DataFrame, n: int = 3, seed: int = SEED) -> pd.DataF
 
 def evaluate(model: HybridRecommender, train: pd.DataFrame, test: pd.DataFrame, strategy: str) -> dict:
     relevant = test[test["rating"] >= RELEVANT_THRESHOLD].groupby("user_id")["item_id"].apply(set).to_dict()
+    disliked = test[test["rating"] <= DISLIKED_THRESHOLD].groupby("user_id")["item_id"].apply(set).to_dict()
     train_by_user = {u: dict(zip(g["item_id"], g["rating"])) for u, g in train.groupby("user_id")}
     discounts = 1.0 / np.log2(np.arange(2, K + 2))
-    precisions, recalls, ndcgs, recommended = [], [], [], set()
+    precisions, recalls, ndcgs, bads, recommended = [], [], [], [], set()
 
     for user, rel in relevant.items():
         result = model.recommend(train_by_user.get(user, {}), k=K, strategy=strategy, explain=False)
@@ -71,14 +77,19 @@ def evaluate(model: HybridRecommender, train: pd.DataFrame, test: pd.DataFrame, 
         recalls.append(hits.sum() / len(rel))
         ideal = discounts[: min(len(rel), K)].sum()
         ndcgs.append(float((hits * discounts[: len(hits)]).sum() / ideal))
+        bads.append(sum(1 for i in top if i in disliked.get(user, ())) / K)
 
     return {
         "precision@10": float(np.mean(precisions)),
         "recall@10": float(np.mean(recalls)),
         "ndcg@10": float(np.mean(ndcgs)),
         "coverage": len(recommended) / len(model.item_ids),
+        "bad@10": float(np.mean(bads)),
         "users": len(relevant),
     }
+
+
+PARAM_NAMES = ("n_factors", "shrinkage", "content_share", "svd_center")
 
 
 def tune(items: pd.DataFrame, train: pd.DataFrame, quick: bool) -> tuple[dict, list[dict]]:
@@ -88,10 +99,11 @@ def tune(items: pd.DataFrame, train: pd.DataFrame, quick: bool) -> tuple[dict, l
         "n_factors": [50] if quick else [20, 50, 100],
         "shrinkage": [10.0] if quick else [5.0, 10.0, 20.0],
         "content_share": [0.2, 0.5] if quick else [0.0, 0.2, 0.35, 0.5],
+        "svd_center": [False, True],
     }
     rows = []
-    for nf in grid["n_factors"]:
-        model = HybridRecommender(n_factors=nf).fit(items, sub_train)
+    for nf, center in itertools.product(grid["n_factors"], grid["svd_center"]):
+        model = HybridRecommender(n_factors=nf, svd_center=center).fit(items, sub_train)
         for sh, cs in itertools.product(grid["shrinkage"], grid["content_share"]):
             model.shrinkage, model.content_share = sh, cs
             warm = evaluate(model, sub_train, valid, "hybrid")["ndcg@10"]
@@ -101,14 +113,41 @@ def tune(items: pd.DataFrame, train: pd.DataFrame, quick: bool) -> tuple[dict, l
                     "n_factors": nf,
                     "shrinkage": sh,
                     "content_share": cs,
+                    "svd_center": center,
                     "ndcg_warm": warm,
                     "ndcg_cold": cold,
                     "objective": (warm + cold) / 2,
                 }
             )
-            print(f"  validação nf={nf:<3} sh={sh:<4} cs={cs:<4} completo={warm:.4f} cold={cold:.4f}")
-    best = max(rows, key=lambda r: r["objective"])
-    return {k: best[k] for k in ("n_factors", "shrinkage", "content_share")}, rows
+            print(
+                f"  validação nf={nf:<3} center={center!s:<5} sh={sh:<4} cs={cs:<4} completo={warm:.4f} cold={cold:.4f}"
+            )
+    return best_params(rows), rows
+
+
+def best_params(rows: list[dict], **fixed) -> dict:
+    """Melhor configuração pelo objetivo, opcionalmente fixando algum parâmetro."""
+    candidates = [r for r in rows if all(r[k] == v for k, v in fixed.items())]
+    best = max(candidates, key=lambda r: r["objective"])
+    return {k: best[k] for k in PARAM_NAMES}
+
+
+def compare_center(items: pd.DataFrame, train: pd.DataFrame, test: pd.DataFrame, rows: list[dict]) -> list[dict]:
+    """Mede no teste a melhor configuração com e sem centralização."""
+    cold_train = cold_profiles(train)
+    out = []
+    for center in (False, True):
+        params = best_params(rows, svd_center=center)
+        model = HybridRecommender(**params).fit(items, train)
+        for strategy in ("collaborative", "hybrid"):
+            warm = evaluate(model, train, test, strategy)
+            cold = evaluate(model, cold_train, test, strategy)
+            out.append({"params": params, "strategy": strategy, "warm": warm, "cold": cold})
+    return out
+
+
+def _fmt_params(p: dict) -> str:
+    return ", ".join(f"`{k}={p[k]}`" for k in PARAM_NAMES)
 
 
 def _table(results: dict) -> list[str]:
@@ -126,14 +165,20 @@ def _table(results: dict) -> list[str]:
     return lines
 
 
-def to_markdown(results: dict, cold_results: dict, params: dict, grid_rows: list[dict], elapsed: float) -> str:
+def to_markdown(
+    results: dict,
+    cold_results: dict,
+    params: dict,
+    grid_rows: list[dict],
+    center_rows: list[dict],
+    elapsed: float,
+) -> str:
     lines = [
         "# Avaliação offline",
         "",
         "Gerado por `python -m evaluation.evaluate`. Protocolo descrito em `docs/MODELO.md`.",
         "",
-        f"Hiperparâmetros escolhidos na validação: `n_factors={params['n_factors']}`, "
-        f"`shrinkage={params['shrinkage']}`, `content_share={params['content_share']}`.",
+        f"Hiperparâmetros escolhidos na validação: {_fmt_params(params)}.",
         "",
         "## Teste: usuário com histórico completo (top-10)",
         "",
@@ -145,16 +190,34 @@ def to_markdown(results: dict, cold_results: dict, params: dict, grid_rows: list
         "",
         f"Usuários avaliados: {results['hybrid']['users']}. Tempo total: {elapsed:.0f}s.",
         "",
+        "## Teste: SVD centralizado vs PureSVD",
+        "",
+        "Melhor configuração da validação para cada valor de `svd_center`, medida no teste.",
+        "",
+        "| svd_center | Estratégia | NDCG@10 completo | Recall@10 completo | Recs ruins@10 completo | "
+        "NDCG@10 cold start | Recall@10 cold start | Cobertura completo |",
+        "|---|---|---|---|---|---|---|---|",
+        *[
+            f"| {r['params']['svd_center']} | {r['strategy']} | {r['warm']['ndcg@10']:.4f} | "
+            f"{r['warm']['recall@10']:.4f} | {r['warm']['bad@10']:.2%} | {r['cold']['ndcg@10']:.4f} | "
+            f"{r['cold']['recall@10']:.4f} | {r['warm']['coverage']:.1%} |"
+            for r in center_rows
+        ],
+        "",
+        "Recs ruins@10 = fração do top-10 que o usuário avaliou com nota <= 2 no teste.",
+        "",
+        *[f"- `svd_center={c}`: {_fmt_params(best_params(grid_rows, svd_center=c))}" for c in (False, True)],
+        "",
         "## Busca de hiperparâmetros (validação, estratégia híbrida)",
         "",
         "Objetivo = média do NDCG@10 nos cenários completo e cold start.",
         "",
-        "| n_factors | shrinkage | content_share | NDCG completo | NDCG cold start | Objetivo |",
-        "|---|---|---|---|---|---|",
+        "| svd_center | n_factors | shrinkage | content_share | NDCG completo | NDCG cold start | Objetivo |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in sorted(grid_rows, key=lambda r: -r["objective"]):
         lines.append(
-            f"| {r['n_factors']} | {r['shrinkage']} | {r['content_share']} | "
+            f"| {r['svd_center']} | {r['n_factors']} | {r['shrinkage']} | {r['content_share']} | "
             f"{r['ndcg_warm']:.4f} | {r['ndcg_cold']:.4f} | {r['objective']:.4f} |"
         )
     return "\n".join(lines) + "\n"
@@ -188,12 +251,29 @@ def main() -> None:
                 f"NDCG@10={m['ndcg@10']:.4f} cobertura={m['coverage']:.1%}"
             )
 
+    print("Comparando SVD centralizado vs PureSVD no teste...")
+    center_rows = compare_center(items, train, test, grid_rows)
+    for r in center_rows:
+        print(
+            f"center={r['params']['svd_center']!s:<5} {r['strategy']:<14} "
+            f"completo={r['warm']['ndcg@10']:.4f} cold={r['cold']['ndcg@10']:.4f} ruins={r['warm']['bad@10']:.2%}"
+        )
+
     reports = ROOT / "reports"
     reports.mkdir(exist_ok=True)
     (reports / "metrics.json").write_text(
-        json.dumps({"params": params, "test": results, "test_cold_start": cold_results}, indent=2)
+        json.dumps(
+            {
+                "params": params,
+                "test": results,
+                "test_cold_start": cold_results,
+                "svd_center_comparison": center_rows,
+            },
+            indent=2,
+        )
     )
-    (reports / "metrics.md").write_text(to_markdown(results, cold_results, params, grid_rows, time.time() - start))
+    report = to_markdown(results, cold_results, params, grid_rows, center_rows, time.time() - start)
+    (reports / "metrics.md").write_text(report)
     print(f"Relatório salvo em {reports / 'metrics.md'}")
 
 

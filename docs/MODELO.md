@@ -52,6 +52,30 @@ score = r · V · Vᵀ
 **Limitação:** filmes cadastrados depois do último treino não têm coluna em `V`.
 O conteúdo cobre esses filmes até o próximo `POST /admin/retrain`.
 
+**Variante: notas centralizadas (`SVD_CENTER=true`).** No PureSVD, toda nota
+é sinal positivo: um 1,5 pesa menos que um 5, mas ainda puxa para cima os
+filmes parecidos. Por isso, quem só avaliou mal filmes de romance recebia
+romance no topo. Com a centralização, cada nota vira um desvio em relação à
+média do próprio usuário, no treino e no fold-in:
+
+```
+r_centralizado = nota − média_do_usuário
+média_do_usuário = (soma_das_notas + 5 · média_global) / (nº_de_notas + 5)
+```
+
+Uma nota abaixo da média passa a puxar contra. A média é encolhida para a média
+global para que usuários com uma única nota, ou com todas as notas iguais,
+não fiquem sem sinal.
+
+**Decisão: a variante existe, mas fica desligada por padrão.** Na avaliação
+(seção 6.1), ela reduz pela metade as recomendações ruins, mas derruba em 36% o
+NDCG@10 de quem tem histórico. A explicação provável é que, no MovieLens, *ter
+visto* um filme já é um sinal forte de interesse. O PureSVD aproveita esse sinal
+implícito, porque cada nota, mesmo baixa, marca um filme que o usuário escolheu
+ver. A centralização troca esse sinal pela opinião explícita, e para o top-N isso
+custa caro. A opção continua disponível por variável de ambiente para cenários
+em que evitar recomendações ruins importa mais que a precisão do top-10.
+
 ### 3.2 Conteúdo: TF-IDF de gêneros e tags
 
 Cada filme vira um documento com tokens de gênero (`g_sci_fi`, repetidos para
@@ -99,8 +123,9 @@ Para um usuário com `n` avaliações:
   menos 0,6: preferência explícita merece mais peso que um prior estatístico.
 - Sem avaliações e sem gêneros → 100% popularidade.
 
-Os hiperparâmetros (`n_factors = 50`, `shrinkage = 5`, `content_share = 0,2`)
-saíram da busca em grade da seção 6 e podem ser trocados por variável de ambiente.
+Os hiperparâmetros (`n_factors = 50`, `shrinkage = 5`, `content_share = 0,2`,
+`svd_center = false`) saíram da busca em grade da seção 6 e podem ser trocados
+por variável de ambiente.
 
 **Fallback explícito.** Se o cliente pede `strategy=collaborative` para um
 usuário sem notas, a API não falha nem devolve lista vazia: cai para
@@ -128,13 +153,16 @@ Script: `python -m evaluation.evaluate`. Resultados completos em `reports/metric
 **Protocolo**
 
 1. Para cada usuário, 20% das notas vão para **teste**, sorteadas com semente fixa.
-2. Do treino, mais 20% vão para **validação**. Os hiperparâmetros são escolhidos
+2. Do treino, mais 20% vão para **validação**. Os hiperparâmetros (`n_factors`,
+   `shrinkage`, `content_share` e `svd_center`, 72 combinações) são escolhidos
    só olhando a validação, para que o teste não "vaze" para a escolha do modelo.
 3. O critério da busca é a média do NDCG@10 em dois cenários: o usuário com o
    histórico completo e o usuário com só 3 notas (simulação de *cold start*).
    A API precisa servir bem os dois.
 4. Um filme do teste é relevante se o usuário deu nota ≥ 4. Métricas em top-10:
-   Precision, Recall, NDCG e cobertura do catálogo.
+   Precision, Recall, NDCG, cobertura do catálogo e **recomendações ruins**
+   (fração do top-10 que o usuário avaliou com nota ≤ 2 no teste, ou seja,
+   filmes que ele viu e não gostou).
 
 **Resultados no teste**
 
@@ -158,6 +186,37 @@ Script: `python -m evaluation.evaluate`. Resultados completos em `reports/metric
   para todo mundo; o híbrido personaliza perdendo pouca precisão.
 - Mais fatores na SVD não é melhor: 100 fatores tiveram desempenho pior que 50
   (overfitting em uma base com 610 usuários).
+
+### 6.1 SVD centralizado vs PureSVD
+
+A melhor configuração da validação para cada valor de `svd_center`, medida no
+teste. O PureSVD usa `shrinkage = 5` e `content_share = 0,2`; o centralizado
+usa `shrinkage = 20` e `content_share = 0`. Os dois usam `n_factors = 50`.
+
+| svd_center | Estratégia | NDCG@10 completo | Recall@10 completo | Recs ruins@10 | NDCG@10 cold start |
+|---|---|---|---|---|---|
+| false (PureSVD) | colaborativo | 0,259 | 0,201 | 1,21% | 0,072 |
+| false (PureSVD) | **híbrido** | **0,262** | **0,200** | 1,20% | 0,087 |
+| true | colaborativo | 0,162 | 0,112 | 0,55% | 0,056 |
+| true | híbrido | 0,169 | 0,120 | **0,53%** | **0,090** |
+
+**O que os números mostram**
+
+- **O problema que motivou a mudança é real e foi resolvido.** A fração de
+  recomendações ruins cai de 1,2% para 0,5%, menos da metade.
+- **O custo é alto no cenário principal.** O NDCG@10 de quem tem histórico cai de
+  0,262 para 0,169 (−36%), e o Recall@10 cai ainda mais (−40%).
+- **No cold start há empate.** O 0,090 contra 0,087 está dentro da variação de
+  um único sorteio de teste, então não sustenta conclusão.
+- Na validação, a melhor configuração centralizada teve objetivo 0,098, contra
+  0,131 da melhor sem centralização. Das 36 combinações com `svd_center=false`,
+  34 superaram a melhor com `svd_center=true`; as duas exceções usam 100 fatores
+  e `content_share = 0,5` (tabela completa em `reports/metrics.md`).
+
+**Decisão:** manter `SVD_CENTER=false` como padrão. Uma recomendação ruim
+acontece em pouco mais de 1 de cada 100 posições do top-10 no PureSVD, enquanto
+a centralização perderia mais de um terço dos acertos. A variante fica disponível e
+documentada, com testes, para quem preferir o outro lado da troca.
 
 ## 7. Arquitetura da aplicação
 
