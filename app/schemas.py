@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Strategy = Literal["hybrid", "collaborative", "content", "popular"]
+SimilarStrategy = Literal["hybrid", "collaborative", "content"]
 
 
 def _check_half_step(value: float) -> float:
@@ -97,6 +98,17 @@ class RecommendationsResponse(BaseModel):
     user_id: int
     strategy_requested: Strategy
     strategy_used: Strategy = Field(..., description="Pode cair para 'popular' se faltar histórico")
+    weights: dict[str, float]
+    items: list[RecommendationOut]
+
+
+class SimilarItemsResponse(BaseModel):
+    item_id: int
+    title: str
+    strategy_requested: SimilarStrategy
+    strategy_used: SimilarStrategy = Field(
+        ..., description="Cai para 'content' se o filme ainda não tem avaliações (fora da SVD)"
+    )
     weights: dict[str, float]
     items: list[RecommendationOut]
 

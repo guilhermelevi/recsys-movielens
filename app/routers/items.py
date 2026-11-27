@@ -4,9 +4,9 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..deps import get_db, get_service, require_item
+from ..deps import canonical_genres, get_db, get_service, require_item
 from ..models import Item, Rating
-from ..schemas import ItemCreate, ItemOut, ItemPage
+from ..schemas import ItemCreate, ItemOut, ItemPage, RecommendationOut, SimilarItemsResponse, SimilarStrategy
 from ..service import RecommenderService
 
 router = APIRouter(tags=["Itens"])
@@ -42,9 +42,12 @@ def create_item(
 ) -> ItemOut:
     """Cadastra um filme novo. Ele entra no recomendador na hora pelo componente
     de conteúdo (gêneros e tags); o colaborativo passa a considerá-lo após
-    receber avaliações e o modelo ser retreinado (`POST /admin/retrain`)."""
+    receber avaliações e o modelo ser retreinado (`POST /admin/retrain`).
+    Os gêneros precisam existir em `GET /genres` (maiúsculas e minúsculas são
+    normalizadas); um gênero desconhecido retorna 422."""
+    genres = canonical_genres(payload.genres, service)
     tags = " ".join(t.strip().lower() for t in payload.tags if t.strip())
-    item = Item(title=payload.title.strip(), genres="|".join(g.strip() for g in payload.genres), tags=tags)
+    item = Item(title=payload.title.strip(), genres="|".join(genres), tags=tags)
     db.add(item)
     db.commit()
     db.refresh(item)
@@ -75,6 +78,30 @@ def list_items(
 def get_item(item_id: int, db: Session = Depends(get_db)) -> ItemOut:
     item = require_item(db, item_id)
     return _to_out(item, *_stats(db, [item_id]).get(item_id, (0, None)))
+
+
+@router.get("/items/{item_id}/similar", response_model=SimilarItemsResponse, summary="Filmes similares")
+def similar_items(
+    item_id: int,
+    k: int = Query(10, ge=1, le=100, description="Quantidade de itens"),
+    strategy: SimilarStrategy = Query("hybrid", description="hybrid, collaborative ou content"),
+    db: Session = Depends(get_db),
+    service: RecommenderService = Depends(get_service),
+) -> SimilarItemsResponse:
+    """Filmes parecidos com este, cada um com o motivo: gêneros em comum
+    (conteúdo) ou "quem viu também viu" (colaborativo). No híbrido, o peso do
+    colaborativo cresce com o nº de avaliações do filme; filme sem avaliações
+    usa só conteúdo e informa isso em `strategy_used`."""
+    item = require_item(db, item_id)
+    result = service.similar(item_id, k=k, strategy=strategy)
+    return SimilarItemsResponse(
+        item_id=item.id,
+        title=item.title,
+        strategy_requested=result.strategy_requested,
+        strategy_used=result.strategy_used,
+        weights=result.weights,
+        items=[RecommendationOut(**r.__dict__) for r in result.items],
+    )
 
 
 @router.get("/genres", response_model=list[str], summary="Listar gêneros conhecidos")

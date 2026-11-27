@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..deps import get_db, get_service, get_user, require_item
+from ..deps import canonical_genres, get_db, get_service, get_user, require_item
 from ..models import Item, Rating, User, UserGenre
 from ..schemas import (
     PreferencesUpdate,
@@ -35,17 +35,6 @@ def _user_out(db: Session, user: User) -> UserOut:
     )
 
 
-def _canonical_genres(genres: list[str], service: RecommenderService) -> list[str]:
-    known = {g.lower(): g for g in service.known_genres()}
-    unknown = [g for g in genres if g.strip().lower() not in known]
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Gêneros desconhecidos: {unknown}. Consulte GET /genres.",
-        )
-    return sorted({known[g.strip().lower()] for g in genres})
-
-
 def _upsert_rating(db: Session, user_id: int, rating: RatingItemIn) -> Rating:
     require_item(db, rating.item_id)
     row = db.get(Rating, (user_id, rating.item_id))
@@ -72,7 +61,7 @@ def create_user(
 ) -> UserOut:
     """Cria um usuário. Gêneros favoritos e avaliações iniciais são opcionais,
     mas ajudam a sair do cold start logo na primeira recomendação."""
-    genres = _canonical_genres(payload.favorite_genres, service)
+    genres = canonical_genres(payload.favorite_genres, service)
     user = User(name=payload.name)
     db.add(user)
     db.flush()
@@ -135,7 +124,7 @@ def update_preferences(
 ) -> UserOut:
     """Atualiza gêneros favoritos e/ou várias avaliações de uma vez."""
     if payload.favorite_genres is not None:
-        _set_genres(user, _canonical_genres(payload.favorite_genres, service))
+        _set_genres(user, canonical_genres(payload.favorite_genres, service))
     for r in payload.ratings:
         _upsert_rating(db, user.id, r)
     for item_id in payload.remove_ratings:

@@ -1,4 +1,5 @@
 # 🎬 Recomendador de Filmes: FastAPI + Docker
+[![CI](https://github.com/guilhermelevi/recsys-movielens/actions/workflows/ci.yml/badge.svg)](https://github.com/guilhermelevi/recsys-movielens/actions/workflows/ci.yml)
 
 Sistema de recomendação **híbrido** (colaborativo + conteúdo + popularidade)
 sobre o MovieLens, servido por uma API FastAPI com Postgres, containerizado
@@ -85,6 +86,7 @@ A documentação interativa (Swagger UI) fica em `/docs` e a alternativa (ReDoc)
 | `POST` | `/items` | Adicionar itens | Cadastra filme (gêneros e tags) |
 | `GET` | `/items` | | Busca por título ou gênero, com paginação |
 | `GET` | `/items/{id}` | | Detalhe, nº de notas e média |
+| `GET` | `/items/{id}/similar` | | Filmes parecidos, com o motivo (`k`, `strategy`: `hybrid`, `collaborative` ou `content`) |
 | `GET` | `/genres` | | Gêneros válidos |
 | `POST` | `/admin/retrain` | | Retreina o modelo com o estado atual do banco |
 | `GET` | `/health` | | Status e estatísticas do modelo |

@@ -183,3 +183,40 @@ def test_api_com_svd_centralizado(tmp_path, data_dir):
         ).json()["id"]
         body = client.get(f"/users/{uid}/recommendations", params={"k": 1, "strategy": "collaborative"}).json()
         assert body["items"][0]["item_id"] in SCIFI
+
+
+def test_criar_item_com_genero_desconhecido_retorna_422_com_generos_validos(client):
+    resp = client.post("/items", json={"title": "Duna (2021)", "genres": ["Sci-Fi", "scifi"]})
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert "scifi" in detail
+    assert all(g in detail for g in ["Action", "Drama", "Horror", "Romance", "Sci-Fi"])
+    # nada foi gravado e nenhum gênero novo apareceu
+    assert client.get("/items", params={"search": "Duna"}).json()["total"] == 0
+    assert client.get("/genres").json() == ["Action", "Drama", "Horror", "Romance", "Sci-Fi"]
+
+
+def test_criar_item_normaliza_maiusculas_e_minusculas_dos_generos(client):
+    resp = client.post("/items", json={"title": "Duna (2021)", "genres": [" sci-fi ", "ACTION", "Sci-Fi"]})
+    assert resp.status_code == 201
+    assert resp.json()["genres"] == ["Action", "Sci-Fi"]  # grafia oficial, sem repetição
+    assert client.get("/genres").json() == ["Action", "Drama", "Horror", "Romance", "Sci-Fi"]
+
+
+def test_filmes_similares(client):
+    resp = client.get(f"/items/{SCIFI[0]}/similar", params={"k": 3})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["item_id"] == SCIFI[0] and body["strategy_used"] == "hybrid"
+    assert len(body["items"]) == 3
+    assert all(i["item_id"] in SCIFI[1:] and i["reason"] for i in body["items"])
+
+    content = client.get(f"/items/{ROMANCE[0]}/similar", params={"strategy": "content", "k": 1}).json()
+    assert content["items"][0]["reason"] == "Gêneros em comum: Romance, Drama."
+
+
+def test_filmes_similares_erros(client):
+    assert client.get("/items/12345/similar").status_code == 404
+    assert client.get(f"/items/{SCIFI[0]}/similar", params={"strategy": "popular"}).status_code == 422
+    assert client.get(f"/items/{SCIFI[0]}/similar", params={"k": 0}).status_code == 422
+    assert "/items/{item_id}/similar" in client.get("/openapi.json").json()["paths"]

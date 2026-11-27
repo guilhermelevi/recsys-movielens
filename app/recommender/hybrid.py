@@ -31,6 +31,7 @@ from .content import ContentModel
 from .popularity import PopularityModel
 
 STRATEGIES = ("hybrid", "collaborative", "content", "popular")
+SIMILAR_STRATEGIES = ("hybrid", "collaborative", "content")
 LIKED_THRESHOLD = 4.0
 FAVORITE_CONTENT_SHARE = 0.6
 NEW_ITEM_CONFIDENCE = 0.3  # item sem nenhuma avaliação ainda não é descartado
@@ -168,6 +169,92 @@ class HybridRecommender:
                 )
             )
         return RecommendationResult(strategy, used, weights, recs)
+
+    # --------------------------------------------------------- itens similares
+    def similar_weights(self, item_id: int, strategy: str) -> tuple[str, dict]:
+        """Pesos para "filmes parecidos com este".
+
+        Mesma ideia do encolhimento usado para usuários: o colaborativo só é
+        confiável quando o filme tem notas suficientes, então
+        w_cf = n / (n + shrinkage), com n = nº de avaliações do filme. Filme sem
+        avaliações (fora da SVD) usa só conteúdo.
+        """
+        n = self.popularity.stats.get(item_id, (None, 0))[1]
+        in_cf = item_id in self.cf.item_index
+        if strategy == "collaborative" and in_cf:
+            return "collaborative", {"collaborative": 1.0, "content": 0.0}
+        if strategy == "hybrid" and in_cf:
+            w_cf = n / (n + self.shrinkage)
+            return "hybrid", {"collaborative": round(w_cf, 4), "content": round(1.0 - w_cf, 4)}
+        return "content", {"collaborative": 0.0, "content": 1.0}
+
+    def similar_items(self, item_id: int, k: int = 10, strategy: str = "hybrid") -> RecommendationResult:
+        """Top-k filmes parecidos com `item_id`, cada um com o motivo.
+
+        - conteúdo: cosseno do TF-IDF de gêneros/tags;
+        - colaborativo: cosseno entre os fatores latentes da SVD ("quem viu
+          também viu").
+        Nos dois, a similaridade é multiplicada pela confiança de popularidade
+        do candidato (como na recomendação). Sem isso, filmes com 1 ou 2 notas
+        dominam o colaborativo: o vetor deles na SVD é quase ruído e o cosseno
+        ignora isso. Só entram filmes com similaridade positiva.
+        """
+        if strategy not in SIMILAR_STRATEGIES:
+            raise ValueError(f"estratégia inválida: {strategy}")
+        if item_id not in self.items:
+            return RecommendationResult(strategy, strategy, {}, [])
+        used, weights = self.similar_weights(item_id, strategy)
+
+        candidates = self.item_ids[self.item_ids != item_id]
+        others = candidates.tolist()
+        conf = self.popularity.confidence
+        sources = {"collaborative": self.cf, "content": self.content}
+        raw: dict[str, dict[int, float]] = {
+            name: {
+                i: s * conf.get(i, NEW_ITEM_CONFIDENCE)
+                for i, s in sources[name].item_similarity(item_id, others).items()
+                if s > 0
+            }
+            for name in ("collaborative", "content")
+            if weights[name]
+        }
+
+        components = {name: _minmax(scores, candidates) for name, scores in raw.items()}
+        total = np.zeros(len(candidates))
+        for name, values in components.items():
+            total += weights[name] * values
+        has_signal = np.array([any(raw[n].get(i, 0.0) > 0 for n in raw) for i in others], dtype=bool)
+
+        recs = []
+        for idx in np.argsort(-total, kind="stable"):
+            if len(recs) == k:
+                break
+            if not has_signal[idx]:
+                continue
+            other = int(candidates[idx])
+            comp = {name: round(float(v[idx]), 4) for name, v in components.items()}
+            recs.append(
+                Recommendation(
+                    item_id=other,
+                    title=self.items[other]["title"],
+                    genres=self.items[other]["genres"],
+                    score=round(float(total[idx]), 4),
+                    reason=self._similar_reason(item_id, other, comp, weights),
+                    components=comp,
+                )
+            )
+        return RecommendationResult(strategy, used, weights, recs)
+
+    def _similar_reason(self, item_id: int, other: int, components: dict[str, float], weights: dict) -> str:
+        contrib = {n: weights[n] * v for n, v in components.items()}
+        dominant = max(contrib, key=contrib.get)
+        if dominant == "collaborative":
+            return f"Quem viu '{self.items[item_id]['title']}' também viu este."
+        base_genres = self.items[item_id]["genres"]
+        shared = [g for g in self.items[other]["genres"] if g in base_genres]
+        if shared:
+            return f"Gêneros em comum: {', '.join(shared)}."
+        return "Tags parecidas."
 
     def _content_scores(self, user_ratings: dict[int, float], favorite_genres: list[str]) -> dict[int, float]:
         conf = self.popularity.confidence
