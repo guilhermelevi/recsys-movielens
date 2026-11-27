@@ -70,6 +70,26 @@ Com `make` instalado: `make install`, `make run`, `make test`, `make evaluate`,
 
 ---
 
+## Problemas comuns
+
+- **Porta 8000 ocupada:** se outro serviço estiver usando a porta `8000`, encerre
+  o processo ou altere o mapeamento de portas no `docker-compose.yml` (por
+  exemplo, `"8001:8000"`).
+- **Docker parado:** erros como `cannot connect to the Docker daemon` indicam
+  que o serviço do Docker não está ativo. Abra o Docker Desktop (Windows/Mac) ou
+  inicie o daemon (`sudo systemctl start docker` no Linux) e tente novamente.
+- **Primeira carga demorada:** na primeira execução, o Docker faz o build da
+  imagem, baixa o MovieLens, popula o Postgres e treina o modelo. Isso pode
+  levar alguns minutos dependendo da conexão; acompanhe o progresso com
+  `docker compose logs -f api` e valide em `http://localhost:8000/health`.
+- **Apagar o banco e começar do zero:** o volume do Postgres persiste os dados
+  entre execuções. Para removê-lo junto com os containers, rode:
+  ```bash
+  docker compose down -v
+  ```
+
+---
+
 ## Endpoints
 
 A documentação interativa (Swagger UI) fica em `/docs` e a alternativa (ReDoc) em `/redoc`.
