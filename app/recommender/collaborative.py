@@ -7,6 +7,19 @@ nota exata, e tem uma propriedade útil para a API: o vetor de um usuário pode
 ser calculado por projeção ("fold-in") a partir das avaliações atuais dele,
 sem retreinar o modelo. Assim, novas avaliações e usuários novos passam a
 influenciar as recomendações imediatamente.
+
+Centralização (``center=True``)
+-------------------------------
+No PureSVD original toda nota é sinal positivo: um 1,5 pesa menos que um 5,
+mas ainda "puxa" para cima os filmes parecidos. Com ``center=True``, cada nota
+vira um desvio em relação à média do próprio usuário, tanto no treino quanto
+no fold-in. Nota acima da média do usuário puxa a favor e nota abaixo puxa
+contra.
+
+A média de cada usuário é encolhida em direção à média global
+(``(soma + β·média_global) / (n + β)``, com β = ``CENTER_PRIOR``). Sem isso, um
+usuário com uma única avaliação, ou que deu a mesma nota para tudo, teria
+todos os desvios iguais a zero e nenhum sinal colaborativo.
 """
 
 from __future__ import annotations
@@ -16,11 +29,15 @@ import pandas as pd
 from scipy.sparse import csr_matrix
 from sklearn.decomposition import TruncatedSVD
 
+CENTER_PRIOR = 5.0  # peso (em nº de notas) da média global na média do usuário
+
 
 class PureSVDModel:
-    def __init__(self, n_factors: int = 50, random_state: int = 42) -> None:
+    def __init__(self, n_factors: int = 50, random_state: int = 42, center: bool = False) -> None:
         self.n_factors = n_factors
         self.random_state = random_state
+        self.center = center
+        self.global_mean = 0.0
         self.item_ids: np.ndarray = np.array([], dtype=int)
         self.item_index: dict[int, int] = {}
         self.Vt: np.ndarray | None = None  # (k, n_itens)
@@ -43,8 +60,14 @@ class PureSVDModel:
 
         rows = ratings["user_id"].map(user_index).to_numpy()
         cols = ratings["item_id"].map(self.item_index).to_numpy()
+        values = ratings["rating"].to_numpy(dtype=float)
+        if self.center:
+            self.global_mean = float(values.mean())
+            stats = ratings.groupby("user_id")["rating"].agg(["sum", "count"])
+            means = (stats["sum"] + CENTER_PRIOR * self.global_mean) / (stats["count"] + CENTER_PRIOR)
+            values = values - ratings["user_id"].map(means).to_numpy()
         matrix = csr_matrix(
-            (ratings["rating"].to_numpy(dtype=float), (rows, cols)),
+            (values, (rows, cols)),
             shape=(len(user_ids), len(self.item_ids)),
         )
 
@@ -60,18 +83,25 @@ class PureSVDModel:
         self._item_factors_norm = factors / norms
         return self
 
+    def user_mean(self, user_ratings: dict[int, float]) -> float:
+        """Média do usuário encolhida para a média global (usada só com center=True)."""
+        known = [r for i, r in user_ratings.items() if i in self.item_index]
+        return (sum(known) + CENTER_PRIOR * self.global_mean) / (len(known) + CENTER_PRIOR)
+
     def _user_vector(self, user_ratings: dict[int, float]) -> np.ndarray:
         r = np.zeros(len(self.item_ids))
+        offset = self.user_mean(user_ratings) if self.center else 0.0
         for item_id, rating in user_ratings.items():
             j = self.item_index.get(item_id)
             if j is not None:
-                r[j] = rating
+                r[j] = rating - offset
         return r
 
     def score(self, user_ratings: dict[int, float]) -> dict[int, float]:
         """Score de relevância para cada item conhecido pelo modelo.
 
         Fold-in: u = r · V ; score = u · Vᵀ  (equivale a r · V · Vᵀ).
+        Com center=True, r contém os desvios em relação à média do usuário.
         Itens criados depois do último treino ficam de fora; quem cobre
         esses itens é o modelo de conteúdo.
         """

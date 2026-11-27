@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from app.recommender import HybridRecommender
 from app.recommender.collaborative import PureSVDModel
 from app.recommender.content import ContentModel, build_document, genre_token
 from app.recommender.popularity import PopularityModel
@@ -151,6 +152,63 @@ def test_item_novo_entra_pelo_conteudo(model):
     rated = {i: 5.0 for i in SCIFI}
     result = model.recommend(rated, k=3, strategy="content")
     assert 500 in [r.item_id for r in result.items]
+
+
+# ------------------------------------------------------ SVD centralizado (C1)
+def test_svd_centralizado_nota_baixa_nao_puxa_parecidos(dataset):
+    _, ratings = dataset
+    hated_romance = {7: 1.0, 8: 1.0}
+
+    plain = PureSVDModel(n_factors=4).fit(ratings).score(hated_romance)
+    centered = PureSVDModel(n_factors=4, center=True).fit(ratings).score(hated_romance)
+    for scores in (plain, centered):
+        for item in hated_romance:
+            scores.pop(item)
+
+    # Sem centralizar, nota 1 ainda conta como "gostou": o topo é romance.
+    assert max(plain, key=plain.get) in ROMANCE
+    # Centralizando, nota abaixo da média do usuário puxa contra.
+    assert max(centered, key=centered.get) in SCIFI
+    romance = [centered[i] for i in ROMANCE if i in centered]
+    scifi = [centered[i] for i in SCIFI]
+    assert max(romance) < min(scifi)
+
+
+def test_svd_centralizado_uma_unica_nota_ainda_gera_sinal(dataset):
+    _, ratings = dataset
+    cf = PureSVDModel(n_factors=4, center=True).fit(ratings)
+    # A média do usuário é encolhida para a média global, então o desvio não zera.
+    assert cf.user_mean({1: 5.0}) < 5.0
+    scores = {i: s for i, s in cf.score({1: 5.0}).items() if i != 1}
+    assert max(scores, key=scores.get) in SCIFI
+
+
+def test_svd_centralizado_desligado_por_padrao(dataset):
+    items, ratings = dataset
+    assert not HybridRecommender().cf.center
+    model = HybridRecommender(n_factors=4, svd_center=True).fit(items, ratings)
+    assert model.cf.center and model.cf.global_mean > 0
+    assert model.recommend({7: 1.0, 8: 1.0}, k=1, strategy="collaborative").items[0].item_id in SCIFI
+
+
+@pytest.fixture()
+def reload_config(monkeypatch):
+    import importlib
+
+    import app.config as config
+
+    yield lambda: importlib.reload(config)
+    monkeypatch.undo()
+    importlib.reload(config)
+
+
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("1", True), ("false", False), (None, False)])
+def test_variavel_de_ambiente_svd_center(monkeypatch, reload_config, value, expected):
+    if value is None:
+        monkeypatch.delenv("SVD_CENTER", raising=False)
+    else:
+        monkeypatch.setenv("SVD_CENTER", value)
+    assert reload_config().Settings().svd_center is expected
 
 
 # ---------------------------------------------------------- itens similares

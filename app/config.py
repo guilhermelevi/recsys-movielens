@@ -24,6 +24,8 @@ class Settings:
     n_factors: int = int(os.getenv("N_FACTORS", "50"))
     shrinkage: float = float(os.getenv("SHRINKAGE", "5"))
     content_share: float = float(os.getenv("CONTENT_SHARE", "0.2"))
+    # SVD com notas centralizadas pela média de cada usuário (docs/MODELO.md, seção 3.1).
+    svd_center: bool = _bool(os.getenv("SVD_CENTER"), False)
 
 
 settings = Settings()

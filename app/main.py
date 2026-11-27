@@ -51,6 +51,7 @@ def create_app(settings: Settings = default_settings) -> FastAPI:
             n_factors=settings.n_factors,
             shrinkage=settings.shrinkage,
             content_share=settings.content_share,
+            svd_center=settings.svd_center,
         )
         service.train()
         app.state.db, app.state.service = db, service

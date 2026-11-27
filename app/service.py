@@ -18,9 +18,21 @@ log = logging.getLogger(__name__)
 
 
 class RecommenderService:
-    def __init__(self, engine: Engine, n_factors: int, shrinkage: float, content_share: float) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        n_factors: int,
+        shrinkage: float,
+        content_share: float,
+        svd_center: bool = False,
+    ) -> None:
         self.engine = engine
-        self.params = {"n_factors": n_factors, "shrinkage": shrinkage, "content_share": content_share}
+        self.params = {
+            "n_factors": n_factors,
+            "shrinkage": shrinkage,
+            "content_share": content_share,
+            "svd_center": svd_center,
+        }
         self._model: HybridRecommender | None = None
         self._lock = threading.Lock()
         self.stats: dict = {}

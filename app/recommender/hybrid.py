@@ -68,11 +68,18 @@ def _minmax(scores: dict[int, float], candidates: np.ndarray) -> np.ndarray:
 
 
 class HybridRecommender:
-    def __init__(self, n_factors: int = 50, shrinkage: float = 10.0, content_share: float = 0.2) -> None:
+    def __init__(
+        self,
+        n_factors: int = 50,
+        shrinkage: float = 10.0,
+        content_share: float = 0.2,
+        svd_center: bool = False,
+    ) -> None:
         self.n_factors = n_factors
+        self.svd_center = svd_center
         self.shrinkage = shrinkage
         self.content_share = content_share
-        self.cf = PureSVDModel(n_factors=n_factors)
+        self.cf = PureSVDModel(n_factors=n_factors, center=svd_center)
         self.content = ContentModel()
         self.popularity = PopularityModel()
         self.items: dict[int, dict] = {}
