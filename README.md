@@ -15,7 +15,8 @@ com Docker, com testes e avaliação offline.
   também gostou deste."*
 - **Avaliado com rigor.** Split treino/validação/teste e métricas
   Precision/Recall/NDCG@10 contra um baseline: **+56% de NDCG sobre popularidade**.
-- **44 testes** (unitários e de integração), com **97% de cobertura**.
+- **61 testes** (unitários e de integração), com **98% de cobertura**, rodando
+  no CI a cada Pull Request, inclusive dentro do Docker.
 
 Os detalhes do modelo e as decisões de design estão em **[docs/MODELO.md](docs/MODELO.md)**.
 
@@ -177,6 +178,12 @@ e, diferente dela, personaliza. A análise completa está em
 [docs/MODELO.md](docs/MODELO.md#6-avaliação-offline) e a busca de
 hiperparâmetros em [reports/metrics.md](reports/metrics.md).
 
+Também testamos centralizar as notas pela média de cada usuário antes da SVD
+(`SVD_CENTER=true`). Isso reduz as recomendações ruins (filmes que o usuário
+avaliou com nota ≤ 2) de 1,20% para 0,53% do top-10, mas derruba o NDCG@10
+completo de 0,262 para 0,169. Por isso a opção existe, mas fica desligada por
+padrão.
+
 ---
 
 ## Estrutura do projeto
@@ -191,6 +198,7 @@ hiperparâmetros em [reports/metrics.md](reports/metrics.md).
 ├── reports/                # métricas geradas
 ├── tests/                  # unitários (recomendador) + integração (API + banco)
 ├── docs/MODELO.md          # modelo e decisões de design
+├── .github/workflows/      # CI: lint, testes e Docker
 ├── scripts/                # install, run, run_docker, test, demo
 ├── data/                   # MovieLens (baixado automaticamente, fora do Git)
 ├── Dockerfile              # multi-stage: runtime e test
@@ -212,6 +220,24 @@ Variáveis de ambiente (todas opcionais):
 | `SHRINKAGE` | `5` | Nº de notas em que o colaborativo chega a 50% do peso |
 | `CONTENT_SHARE` | `0.2` | Fatia do conteúdo no peso que sobra do colaborativo |
 | `SVD_CENTER` | `false` | Centraliza as notas pela média de cada usuário na SVD (nota abaixo da média puxa contra) |
+
+## Equipe
+
+| Integrante | GitHub | Contribuições |
+|---|---|---|
+| Guilherme Levi | [guilhermelevi](https://github.com/guilhermelevi) | Base do sistema (API, modelo híbrido, Docker, testes, avaliação e documentação); validação de gêneros no cadastro de filmes ([#3](https://github.com/guilhermelevi/recsys-movielens/pull/3)); endpoint de filmes similares ([#4](https://github.com/guilhermelevi/recsys-movielens/pull/4)); README final e release v1.0 ([#7](https://github.com/guilhermelevi/recsys-movielens/pull/7)) |
+| Caio Bandeira | [CaioBandeira7](https://github.com/CaioBandeira7) | SVD com notas centralizadas e variável `SVD_CENTER` ([#2](https://github.com/guilhermelevi/recsys-movielens/pull/2)); avaliação dessa opção, métrica de recomendações ruins e registro da decisão em `docs/MODELO.md` ([#5](https://github.com/guilhermelevi/recsys-movielens/pull/5)) |
+| Marcelo | [Marcello-ARS](https://github.com/Marcello-ARS) | Integração contínua no GitHub Actions: lint, formatação e testes com cobertura ([#1](https://github.com/guilhermelevi/recsys-movielens/pull/1)); testes dentro do Docker, verificação do `/health` com API + Postgres e guia de problemas comuns ([#6](https://github.com/guilhermelevi/recsys-movielens/pull/6)) |
+
+**Como trabalhamos.** A base foi publicada por Guilherme em 23/11/2026. A partir
+daí, cada melhoria entrou por um Pull Request próprio, sem push direto na
+`main`, e só foi integrada com o CI verde. Os primeiros PRs tiveram revisão
+cruzada ([#1](https://github.com/guilhermelevi/recsys-movielens/pull/1) revisado
+por Guilherme, [#2](https://github.com/guilhermelevi/recsys-movielens/pull/2) por
+Marcelo e [#3](https://github.com/guilhermelevi/recsys-movielens/pull/3) por
+Caio). Depois, para cumprir o prazo, cada autor passou a integrar o próprio PR
+assim que o CI passava. O histórico completo está na
+[lista de Pull Requests](https://github.com/guilhermelevi/recsys-movielens/pulls?q=is%3Apr).
 
 ## Dados e créditos
 
